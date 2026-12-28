@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from core import database
 from core import verifier
-
+from core import key_manager
 
 class TestVerifier(unittest.TestCase):
 
@@ -28,6 +28,17 @@ class TestVerifier(unittest.TestCase):
 
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
+
+        self.key_patcher = patch.multiple(
+            key_manager,
+            KEY_DIR=self.folder,
+            KEY_PATH=self.folder / "test.key"
+        )
+
+        self.key_patcher.start()
+        self.addCleanup(self.key_patcher.stop)
+
+        key_manager.create_key()
 
         database.initialize_database()
 
@@ -116,6 +127,57 @@ class TestVerifier(unittest.TestCase):
             original_hash
         )
 
+    def test_registration_missing_key(self):
+        with patch.object(
+            key_manager, "load_key",
+            side_effect=FileNotFoundError
+        ):
+            result = verifier.register_file(self.file)
+
+        self.assertEqual(result, "KEY_UNAVAILABLE")
+        self.assertIsNone(database.get_baseline(self.file))
+
+    def test_verification_missing_key(self):
+        verifier.register_file(self.file)
+
+        with patch.object(
+            key_manager, "load_key",
+            side_effect=FileNotFoundError
+        ):
+            result = verifier.verify_file(self.file)
+
+        self.assertEqual(result, "KEY_UNAVAILABLE")
+
+    def test_verification_inaccessible_key(self):
+        verifier.register_file(self.file)
+
+        with patch.object(
+            key_manager, "load_key",
+            side_effect=PermissionError
+        ):
+            result = verifier.verify_file(self.file)
+
+        self.assertEqual(result, "KEY_UNAVAILABLE")
+
+    def test_verification_tampered_baseline(self):
+        verifier.register_file(self.file)
+
+        conn = sqlite3.connect(database.DB_PATH)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE baselines SET signature = ?",
+                    ("0" * 64,)
+                )
+        finally:
+            conn.close()
+
+        result = verifier.verify_file(self.file)
+
+        self.assertEqual(
+            result,
+            "BASELINE_AUTHENTICATION_FAILED"
+        )
 
 if __name__ == "__main__":
     unittest.main()

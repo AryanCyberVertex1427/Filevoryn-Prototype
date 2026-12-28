@@ -4,7 +4,12 @@ import sqlite3
 from pathlib import Path
 
 from core.hasher import calculate_sha256
-from core.database import save_baseline, get_baseline
+from core.database import (
+    save_baseline,
+    get_baseline,
+    BaselineAuthenticationError,
+    KeyUnavailableError,
+)
 
 
 def register_file(file_path: str | Path) -> str:
@@ -20,6 +25,11 @@ def register_file(file_path: str | Path) -> str:
         save_baseline(path, file_hash)
 
         return "REGISTERED"
+    except KeyUnavailableError:
+        return "KEY_UNAVAILABLE"
+
+    except BaselineAuthenticationError:
+        return "BASELINE_AUTHENTICATION_FAILED"
 
     except sqlite3.IntegrityError:
         return "ALREADY_REGISTERED"
@@ -57,6 +67,11 @@ def verify_file(file_path: str | Path) -> str:
             return "UNCHANGED"
 
         return "MODIFIED"
+    except KeyUnavailableError:
+        return "KEY_UNAVAILABLE"
+
+    except BaselineAuthenticationError:
+        return "BASELINE_AUTHENTICATION_FAILED"
 
     except FileNotFoundError:
         return "FILE_NOT_FOUND"

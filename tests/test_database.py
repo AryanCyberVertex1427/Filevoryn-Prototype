@@ -8,7 +8,7 @@ from unittest.mock import patch
 from contextlib import closing
 
 from core import database
-
+from core import key_manager
 
 class TestDatabase(unittest.TestCase):
 
@@ -29,6 +29,17 @@ class TestDatabase(unittest.TestCase):
 
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
+
+        self.key_patcher = patch.multiple(
+            key_manager,
+            KEY_DIR=self.folder,
+            KEY_PATH=self.folder / "test.key"
+        )
+
+        self.key_patcher.start()
+        self.addCleanup(self.key_patcher.stop)
+
+        key_manager.create_key()
 
         database.initialize_database()
 
@@ -79,6 +90,50 @@ class TestDatabase(unittest.TestCase):
         result = database.get_baseline(self.file)
         self.assertIsNone(result)
 
+    def test_tampered_hash(self):
+        database.save_baseline(self.file, self.valid_hash)
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    "UPDATE baselines SET file_hash = ?",
+                    ("f" * 64,),
+                )
+
+        with self.assertRaises(
+            database.BaselineAuthenticationError
+        ):
+            database.get_baseline(self.file)
+
+    def test_tampered_timestamp(self):
+        database.save_baseline(self.file, self.valid_hash)
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    "UPDATE baselines SET created_at = ?",
+                    ("2000-01-01T00:00:00+00:00",),
+                )
+
+        with self.assertRaises(
+            database.BaselineAuthenticationError
+        ):
+            database.get_baseline(self.file)
+
+    def test_tampered_signature(self):
+        database.save_baseline(self.file, self.valid_hash)
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    "UPDATE baselines SET signature = ?",
+                    ("0" * 64,),
+                )
+
+        with self.assertRaises(
+            database.BaselineAuthenticationError
+        ):
+            database.get_baseline(self.file)
 
 if __name__ == "__main__":
     unittest.main()
