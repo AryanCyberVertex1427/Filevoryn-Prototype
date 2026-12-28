@@ -1,0 +1,121 @@
+"""Automated verification engine tests for Filevoryn."""
+
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from core import database
+from core import verifier
+
+
+class TestVerifier(unittest.TestCase):
+
+    def setUp(self):
+        self.temp_dir = TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+
+        self.folder = Path(self.temp_dir.name)
+        self.file = self.folder / "sample.txt"
+        self.file.write_bytes(b"Original Filevoryn data")
+
+        self.patcher = patch.multiple(
+            database,
+            DATA_DIR=self.folder,
+            DB_PATH=self.folder / "test.db"
+        )
+
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+        database.initialize_database()
+
+    def test_registration(self):
+        result = verifier.register_file(self.file)
+        self.assertEqual(result, "REGISTERED")
+
+    def test_duplicate_registration(self):
+        verifier.register_file(self.file)
+        result = verifier.register_file(self.file)
+        self.assertEqual(result, "ALREADY_REGISTERED")
+
+    def test_unchanged_file(self):
+        verifier.register_file(self.file)
+        result = verifier.verify_file(self.file)
+        self.assertEqual(result, "UNCHANGED")
+
+    def test_modified_file(self):
+        verifier.register_file(self.file)
+
+        self.file.write_bytes(b"Modified Filevoryn data")
+
+        result = verifier.verify_file(self.file)
+        self.assertEqual(result, "MODIFIED")
+
+    def test_deleted_file(self):
+        verifier.register_file(self.file)
+
+        self.file.unlink()
+
+        result = verifier.verify_file(self.file)
+        self.assertEqual(result, "FILE_NOT_FOUND")
+
+    def test_unregistered_file(self):
+        result = verifier.verify_file(self.file)
+        self.assertEqual(result, "NOT_REGISTERED")
+
+    def test_permission_denied(self):
+        verifier.register_file(self.file)
+
+        with patch.object(
+            verifier,
+            "calculate_sha256",
+            side_effect=PermissionError
+        ):
+            result = verifier.verify_file(self.file)
+
+        self.assertEqual(result, "ACCESS_DENIED")
+
+    def test_database_error(self):
+        with patch.object(
+            verifier,
+            "get_baseline",
+            side_effect=sqlite3.OperationalError
+        ):
+            result = verifier.verify_file(self.file)
+
+        self.assertEqual(result, "DATABASE_ERROR")
+
+    def test_file_error(self):
+        verifier.register_file(self.file)
+
+        with patch.object(
+            verifier,
+            "calculate_sha256",
+            side_effect=OSError
+        ):
+            result = verifier.verify_file(self.file)
+
+        self.assertEqual(result, "FILE_ERROR")
+
+    def test_baseline_preservation(self):
+        verifier.register_file(self.file)
+
+        original_hash = database.get_baseline(self.file)
+
+        self.file.write_bytes(b"Unexpected modification")
+
+        self.assertEqual(
+            verifier.verify_file(self.file),
+            "MODIFIED"
+        )
+
+        self.assertEqual(
+            database.get_baseline(self.file),
+            original_hash
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
