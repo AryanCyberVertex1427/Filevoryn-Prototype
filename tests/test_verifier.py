@@ -1,5 +1,5 @@
 """Automated verification engine tests for Filevoryn."""
-
+import hashlib
 import sqlite3
 import unittest
 from pathlib import Path
@@ -178,6 +178,96 @@ class TestVerifier(unittest.TestCase):
             result,
             "BASELINE_AUTHENTICATION_FAILED"
         )
+    def test_detailed_registration(self):
+        expected = hashlib.sha256(
+            self.file.read_bytes()
+        ).hexdigest()
+
+        result = verifier.register_file_detailed(self.file)
+
+        self.assertEqual(result.status, "REGISTERED")
+        self.assertEqual(result.original_hash, expected)
+        self.assertEqual(result.current_hash, expected)
+
+    def test_detailed_unchanged_file(self):
+        verifier.register_file(self.file)
+
+        expected = hashlib.sha256(
+            self.file.read_bytes()
+        ).hexdigest()
+
+        result = verifier.verify_file_detailed(self.file)
+
+        self.assertEqual(result.status, "UNCHANGED")
+        self.assertEqual(result.original_hash, expected)
+        self.assertEqual(result.current_hash, expected)
+
+    def test_detailed_modified_file(self):
+        original = hashlib.sha256(
+            self.file.read_bytes()
+        ).hexdigest()
+
+        verifier.register_file(self.file)
+
+        self.file.write_bytes(b"Modified Filevoryn data")
+
+        current = hashlib.sha256(
+            self.file.read_bytes()
+        ).hexdigest()
+
+        result = verifier.verify_file_detailed(self.file)
+
+        self.assertEqual(result.status, "MODIFIED")
+        self.assertEqual(result.original_hash, original)
+        self.assertEqual(result.current_hash, current)
+        self.assertNotEqual(
+            result.original_hash,
+            result.current_hash,
+        )
+
+    def test_detailed_missing_file(self):
+        original = hashlib.sha256(
+            self.file.read_bytes()
+        ).hexdigest()
+
+        verifier.register_file(self.file)
+        self.file.unlink()
+
+        result = verifier.verify_file_detailed(self.file)
+
+        self.assertEqual(result.status, "FILE_NOT_FOUND")
+        self.assertEqual(result.original_hash, original)
+        self.assertIsNone(result.current_hash)
+
+    def test_detailed_unregistered_file(self):
+        result = verifier.verify_file_detailed(self.file)
+
+        self.assertEqual(result.status, "NOT_REGISTERED")
+        self.assertIsNone(result.original_hash)
+        self.assertIsNone(result.current_hash)
+
+    def test_detailed_tampered_baseline(self):
+        verifier.register_file(self.file)
+
+        conn = sqlite3.connect(database.DB_PATH)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE baselines SET signature = ?",
+                    ("0" * 64,),
+                )
+        finally:
+            conn.close()
+
+        result = verifier.verify_file_detailed(self.file)
+
+        self.assertEqual(
+            result.status,
+            "BASELINE_AUTHENTICATION_FAILED",
+        )
+        self.assertIsNone(result.original_hash)
+        self.assertIsNone(result.current_hash)
+
 
 if __name__ == "__main__":
     unittest.main()

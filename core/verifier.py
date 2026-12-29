@@ -2,7 +2,7 @@
 
 import sqlite3
 from pathlib import Path
-
+from typing import NamedTuple
 from core.hasher import calculate_sha256
 from core.database import (
     save_baseline,
@@ -11,44 +11,62 @@ from core.database import (
     KeyUnavailableError,
 )
 
+class FileResult(NamedTuple):
+    """Store file verification results and SHA-256 fingerprints."""
 
-def register_file(file_path: str | Path) -> str:
-    """Register a file and store its original fingerprint."""
+    status: str
+    original_hash: str | None = None
+    current_hash: str | None = None
+
+
+def register_file_detailed(file_path: str | Path) -> FileResult:
+    """Register a file and return its SHA-256 fingerprint."""
 
     path = Path(file_path)
 
     try:
         if not path.is_file():
-            return "FILE_NOT_FOUND"
+            return FileResult("FILE_NOT_FOUND")
 
         file_hash = calculate_sha256(path)
         save_baseline(path, file_hash)
 
-        return "REGISTERED"
+        return FileResult(
+            status="REGISTERED",
+            original_hash=file_hash,
+            current_hash=file_hash,
+        )
+
     except KeyUnavailableError:
-        return "KEY_UNAVAILABLE"
+        return FileResult("KEY_UNAVAILABLE")
 
     except BaselineAuthenticationError:
-        return "BASELINE_AUTHENTICATION_FAILED"
+        return FileResult("BASELINE_AUTHENTICATION_FAILED")
 
     except sqlite3.IntegrityError:
-        return "ALREADY_REGISTERED"
+        return FileResult("ALREADY_REGISTERED")
 
     except FileNotFoundError:
-        return "FILE_NOT_FOUND"
+        return FileResult("FILE_NOT_FOUND")
 
     except PermissionError:
-        return "ACCESS_DENIED"
+        return FileResult("ACCESS_DENIED")
 
     except OSError:
-        return "FILE_ERROR"
+        return FileResult("FILE_ERROR")
 
     except sqlite3.Error:
-        return "DATABASE_ERROR"
+        return FileResult("DATABASE_ERROR")
 
 
-def verify_file(file_path: str | Path) -> str:
-    """Compare the current fingerprint with the baseline."""
+def register_file(file_path: str | Path) -> str:
+    """Register a file and return its status."""
+
+    return register_file_detailed(file_path).status
+
+
+def verify_file_detailed(file_path: str | Path) -> FileResult:
+    """Compare fingerprints and return detailed verification results."""
 
     path = Path(file_path)
 
@@ -56,31 +74,48 @@ def verify_file(file_path: str | Path) -> str:
         original_hash = get_baseline(path)
 
         if original_hash is None:
-            return "NOT_REGISTERED"
+            return FileResult("NOT_REGISTERED")
 
         if not path.is_file():
-            return "FILE_NOT_FOUND"
+            return FileResult(
+                "FILE_NOT_FOUND",
+                original_hash=original_hash,
+            )
 
         current_hash = calculate_sha256(path)
 
-        if current_hash == original_hash:
-            return "UNCHANGED"
+        status = (
+            "UNCHANGED"
+            if current_hash == original_hash
+            else "MODIFIED"
+        )
 
-        return "MODIFIED"
+        return FileResult(
+            status=status,
+            original_hash=original_hash,
+            current_hash=current_hash,
+        )
+
     except KeyUnavailableError:
-        return "KEY_UNAVAILABLE"
+        return FileResult("KEY_UNAVAILABLE")
 
     except BaselineAuthenticationError:
-        return "BASELINE_AUTHENTICATION_FAILED"
+        return FileResult("BASELINE_AUTHENTICATION_FAILED")
 
     except FileNotFoundError:
-        return "FILE_NOT_FOUND"
+        return FileResult("FILE_NOT_FOUND")
 
     except PermissionError:
-        return "ACCESS_DENIED"
+        return FileResult("ACCESS_DENIED")
 
     except OSError:
-        return "FILE_ERROR"
+        return FileResult("FILE_ERROR")
 
     except sqlite3.Error:
-        return "DATABASE_ERROR"
+        return FileResult("DATABASE_ERROR")
+
+
+def verify_file(file_path: str | Path) -> str:
+    """Verify a file and return its status."""
+
+    return verify_file_detailed(file_path).status
