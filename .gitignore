@@ -58,3 +58,6 @@ dist/
 htmlcov/
 # Local setup script
 /apply_logo.py
+
+# Local ZIP archives
+*.zip
