@@ -8,7 +8,33 @@ Filevoryn answers a simple question. Has a file changed since you registered it?
 
 Register a trusted file to save its SHA-256 fingerprint in a local SQLite database. Later, choose **Verify integrity** to compare the current fingerprint with the stored one. The dashboard shows the two fingerprints when available, with a copy button for each.
 
+## Application preview
+
+### Dashboard
+
+The main dashboard displays the selected file, security status,
+registered file count and verification results.
+
+![Filevoryn dashboard](docs/screenshots/dashboard.png)
+
+### Integrity verification — Unchanged
+
+The current SHA-256 fingerprint matches the registered fingerprint,
+and the stored baseline passes authentication.
+
+![Unchanged file verification](docs/screenshots/verification-unchanged.png)
+
+### Integrity verification — Modified
+
+Filevoryn detects a change in file contents even when the file size
+remains the same. The original and current fingerprints differ,
+while the stored baseline remains authenticated.
+
+![Modified file detection](docs/screenshots/verification-modified.png)
+
 ## Run on Windows
+
+
 
 Use Python with Tkinter and a writable project folder. The development setup used Python 3.15.2 on Windows 11. Open PowerShell in the folder containing `main.py` and `requirements.txt`.
 
