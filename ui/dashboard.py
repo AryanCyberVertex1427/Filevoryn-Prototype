@@ -3,7 +3,6 @@
 import tkinter as tk
 import customtkinter as ctk
 from pathlib import Path
-from PIL import Image, ImageTk
 from tkinter import filedialog, messagebox
 from core.verifier import (
     FileResult,
@@ -18,7 +17,49 @@ from contextlib import closing
 from core.database import DB_PATH
 from core.key_manager import load_key
 BASE_DIR = Path(__file__).resolve().parent.parent
-LOGO_PATH = BASE_DIR / "assets" / "logo.png"
+
+
+def _wave_tile(source, box, size, clip):
+    """Sample the visible part of a scaled RGB rectangle into a binary PPM."""
+    sw, sh, rgb = source
+    x0, y0, x1, y1 = box
+    width, height = size
+    left, top, right, bottom = clip
+    xs = [3 * (x0 + (2*x + 1)*(x1-x0)//(2*width)) for x in range(left, right)]
+    result = bytearray(f"P6\n{right-left} {bottom-top}\n255\n".encode("ascii"))
+    previous = -1
+    for y in range(top, bottom):
+        sy = y0 + (2*y + 1)*(y1-y0)//(2*height)
+        if sy != previous:
+            scan = rgb[3*sw*sy:3*sw*(sy+1)]
+            row = b"".join(scan[i:i+3] for i in xs)
+            previous = sy
+        result.extend(row)
+    return bytes(result)
+
+
+def _resize(source, size):
+    """Scale bundled artwork in two passes, retaining alpha and exact bounds."""
+    width, height = size
+    if width < 1 or height < 1:
+        raise ValueError("Invalid artwork size")
+    sw, sh = source.width(), source.height()
+    if sw != width:
+        temp = tk.PhotoImage(master=source, width=width, height=sh)
+        for x in range(width):
+            sx = (2*x + 1) * sw // (2*width)
+            source.tk.call(str(temp), "copy", str(source), "-from",
+                           sx, 0, sx+1, sh, "-to", x, 0)
+        source = temp
+    if sh == height:
+        return source
+    result = tk.PhotoImage(master=source, width=width, height=height)
+    for y in range(height):
+        sy = (2*y + 1) * sh // (2*height)
+        source.tk.call(str(result), "copy", str(source), "-from",
+                       0, sy, width, sy+1, "-to", 0, y)
+    return result
+
 
 BACKGROUND = "#050607"
 ACCENT = "#00DEFF"
@@ -30,17 +71,22 @@ class FilevorynApp(ctk.CTk):
 
     def __init__(self):
         super().__init__()
+        self.attributes("-alpha", 0.0)
+        self.configure(fg_color=BACKGROUND)
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.is_processing = False
         self.title("Filevoryn | File Integrity Verification")
         self.wm_iconbitmap(str(BASE_DIR / "assets" / "shield.ico"))
-        with Image.open(BASE_DIR / "assets" / "shield.png") as mark:
-            self.brand_mark = ctk.CTkImage(light_image=mark.copy(), dark_image=mark.copy(), size=(38, 38))
+        mark = tk.PhotoImage(master=self, file=str(BASE_DIR / "assets" / "shield.png"))
+        side = max(1, round(38 * self.winfo_fpixels("1i") / 96))
+        self.brand_mark = _resize(mark, (side, side))
         self.geometry("1100x700")
         self.minsize(900, 600)
-        self.configure(fg_color=BACKGROUND)
-
-        self.create_interface()
+        try:
+            self.create_interface()
+            self.update_idletasks()
+        finally:
+            self.attributes("-alpha", 1.0)
         self.after(2000, self.show_dashboard)
 
     def create_interface(self):
@@ -50,28 +96,48 @@ class FilevorynApp(ctk.CTk):
         )
         canvas.place(x=0, y=0, relwidth=1, relheight=1)
         try:
-            with Image.open(BASE_DIR / "assets" / "filevoryn-halo.png") as source:
-                artwork = source.convert("RGB")
-        except OSError:
+            artwork = tk.PhotoImage(
+                master=self, format="png", file=str(BASE_DIR / "assets" / "filevoryn-halo.png"))
+            w, h = artwork.width(), artwork.height()
+            data = artwork.tk.call(str(artwork), "data", "-format", "ppm")
+            if isinstance(data, str):
+                data = data.encode("latin1")
+            if not data.startswith(b"P6") or len(data) < 3*w*h:
+                raise ValueError("Invalid splash artwork")
+            source = (w, h, data[-3*w*h:])
+        except (OSError, tk.TclError, ValueError):
             tk.Label(canvas, text="Filevoryn", font=("Segoe UI", 34, "bold"),
                      bg="black", fg=ACCENT).place(relx=.5, rely=.5, anchor="center")
             return
 
-        item = canvas.create_image(0, 0, anchor="n")
+        item = canvas.create_image(0, 0, anchor="center")
+        last_size = None
+        job = None
 
-        def draw_intro(event):
-            width, height = event.width, event.height
-            if min(width, height) < 2:
+        def draw_intro(width, height):
+            nonlocal last_size, job
+            job = None
+            scale = min(width / w, height / h)
+            size = (max(1, round(w * scale)), max(1, round(h * scale)))
+            if size != last_size:
+                pixels = _wave_tile(source, (0, 0, w, h), size, (0, 0, *size))
+                self._intro_photo = tk.PhotoImage(master=canvas, data=pixels, format="ppm")
+                canvas.itemconfigure(item, image=self._intro_photo)
+                last_size = size
+            canvas.coords(item, width // 2, height // 2)
+
+        def fit_intro(event):
+            nonlocal job
+            if min(event.width, event.height) < 2:
                 return
-            scale = min(width / artwork.width, height / artwork.height)
-            size = (max(1, round(artwork.width * scale)),
-                    max(1, round(artwork.height * scale)))
-            frame = artwork.resize(size, Image.Resampling.LANCZOS)
-            self._intro_photo = ImageTk.PhotoImage(frame, master=canvas)
-            canvas.coords(item, width // 2, (height - size[1]) // 2)
-            canvas.itemconfigure(item, image=self._intro_photo)
+            if job is not None:
+                canvas.after_cancel(job)
+            job = canvas.after_idle(draw_intro, event.width, event.height)
 
-        canvas.bind("<Configure>", draw_intro)
+        canvas.bind("<Configure>", fit_intro)
+        canvas.update_idletasks()
+        if last_size is None:
+            draw_intro(max(1, canvas.winfo_width()), max(1, canvas.winfo_height()))
 
     def show_dashboard(self):
         """Display the main Filevoryn dashboard."""
@@ -98,12 +164,11 @@ class FilevorynApp(ctk.CTk):
         )
         self.header.pack(fill="x")
 
-        self.brand = ctk.CTkLabel(
-            self.header,
-            image=self.brand_mark, compound="left", text="  Filevoryn",
-            font=("Segoe UI", 32, "bold"),
-            text_color=TEXT
-        )
+        self.brand = ctk.CTkFrame(self.header, fg_color="transparent")
+        tk.Label(self.brand, image=self.brand_mark, bg=BACKGROUND,
+                 bd=0, highlightthickness=0).pack(side="left")
+        ctk.CTkLabel(self.brand, text="  Filevoryn",
+                     font=("Segoe UI", 32, "bold"), text_color=TEXT).pack(side="left")
         self.brand.pack(side="left")
 
         self.privacy_label = ctk.CTkLabel(
@@ -525,13 +590,22 @@ class FilevorynApp(ctk.CTk):
     def _install_waves(self):
         """Paint only the open areas. CustomTkinter frames have solid backings."""
         try:
-            with Image.open(BASE_DIR / "assets" / "filevoryn-waves.png") as source:
-                self._waves = source.convert("RGB")
-        except OSError:
-            return  # Keep the plain dashboard if the optional art is missing.
+            source = tk.PhotoImage(
+                master=self, format="png", file=str(BASE_DIR / "assets" / "filevoryn-waves.png"))
+            w, h = source.width(), source.height()
+            if (w, h) != (1672, 941):
+                print("Unexpected wave dimensions:", w, h)
+            data = source.tk.call(str(source), "data", "-format", "ppm")
+            if isinstance(data, str):
+                data = data.encode("latin1")
+            if not data.startswith(b"P6") or len(data) < 3*w*h:
+                raise ValueError("Invalid wave image")
+            self._waves = (w, h, data[-3*w*h:])
+        except (OSError, tk.TclError, ValueError) as error:
+            print("Wave artwork unavailable:", type(error).__name__)
+            return
 
-        self._tiles = [tk.Label(self, bd=0, highlightthickness=0,
-                                padx=0, pady=0, bg=BACKGROUND) for _ in range(3)]
+        self._tiles = [tk.Canvas(self, bd=0, highlightthickness=0, bg=BACKGROUND) for _ in range(3)]
         self._wave_job = None
         for widget in (self.dashboard, self.brand, self.privacy_label,
                        self.page_title, self.dashboard_version,
@@ -563,28 +637,30 @@ class FilevorynApp(ctk.CTk):
         if top < 10 or width < 10:
             return
         self._wave_photos = []
-        def show(index, pixels, x, y):
-            photo = ImageTk.PhotoImage(pixels, master=self)
+        def show(index, box, size, clip, x, y):
+            data = _wave_tile(self._waves, box, size, clip)
+            photo = tk.PhotoImage(master=self, data=data, format="ppm")
             self._wave_photos.append(photo)
             tile = self._tiles[index]
-            tile.configure(image=photo)
+            tile.delete("all")
+            tile.create_image(0, 0, image=photo, anchor="nw")
             tile.place(x=x, y=y, width=photo.width(), height=photo.height())
-            tile.lift()
+            tk.Misc.tkraise(tile)
 
-        w, h = self._waves.size
+        w, h, _ = self._waves
         if right > left + 40:
-            upper = self._waves.crop((int(.12*w), 0, int(.93*w), int(.25*h)))
-            show(0, upper.resize((right-left, top), Image.Resampling.LANCZOS), left, 0)
+            show(0, (int(.12*w), 0, int(.93*w), int(.25*h)),
+                 (right-left, top), (0, 0, right-left, top), left, 0)
         if start >= height or start < top:
             return
-        lower = self._waves.crop((0, int(.55*h), w, h)).resize(
-            (width, height-start), Image.Resampling.LANCZOS)
+        lower = (0, int(.55*h), w, h)
+        size = (width, height-start)
         split = min(width, max(0, edge + 4))
         if split < width:
-            show(1, lower.crop((split, 0, width, height-start)), split, start)
+            show(1, lower, size, (split, 0, width, height-start), split, start)
         y = max(start, bottom + 4)
         if y < height and split:
-            show(2, lower.crop((0, y-start, split, height-start)), 0, y)
+            show(2, lower, size, (0, y-start, split, height-start), 0, y)
 
     def select_file(self):
         """Allow the user to select a local file."""

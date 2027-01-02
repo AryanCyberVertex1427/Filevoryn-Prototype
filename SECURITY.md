@@ -21,6 +21,10 @@ Treat the authentication key, local database, registered fingerprints and file p
 
 Keep local data, credentials, logs and exports outside public releases. Review the staged changes, earlier commits and screenshots before publishing. Ignore rules alone cannot remove data already committed.
 
+## Dashboard dependencies
+
+The dashboard now uses Tkinter for bundled artwork. Earlier copies pinned Pillow 13.0.0 ([CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)). Use the updated source and a fresh virtual environment when upgrading. Installing the new requirements alone leaves previously installed packages in place.
+
 ## Reporting a concern
 
 If the repository offers **Security → Report a vulnerability**, use that private channel. Otherwise, request a private reporting channel from the maintainer in a public issue and withhold sensitive details until one is available.

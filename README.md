@@ -54,7 +54,6 @@ For later launches, run just the last command. Keep the `assets`, `core` and `ui
 | customtkinter | 6.0.0 |
 | darkdetect | 0.8.0 |
 | packaging | 26.4 |
-| pillow | 13.0.0 |
 | pywin32 | 312 |
 
 The installer reads [requirements.txt](requirements.txt). If installation fails, check the Python version and package availability in the same environment.
